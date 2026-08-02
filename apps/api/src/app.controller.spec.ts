@@ -4,7 +4,7 @@ import { AppService } from './app.service';
 
 describe('AppController', () => {
   let appController: AppController;
-  const appService = { run: jest.fn() };
+  const appService = { run: jest.fn(), languageCapabilities: jest.fn() };
 
   beforeEach(async () => {
     const app: TestingModule = await Test.createTestingModule({
@@ -14,6 +14,14 @@ describe('AppController', () => {
 
     appController = app.get<AppController>(AppController);
     appService.run.mockReset();
+    appService.languageCapabilities.mockReset();
+  });
+
+  it('returns registered language capabilities', () => {
+    const capabilities = [{ id: 'kotlin', available: false }];
+    appService.languageCapabilities.mockReturnValue(capabilities);
+
+    expect(appController.languages()).toEqual(capabilities);
   });
 
   it('returns the runner health contract', () => {

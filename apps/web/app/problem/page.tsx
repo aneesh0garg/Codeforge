@@ -4,8 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import CodeEditor from '@/components/CodeEditor';
 
-type Language = 'javascript' | 'typescript' | 'python' | 'cpp' | 'java';
+type Language = 'javascript' | 'typescript' | 'python' | 'cpp' | 'java' | 'kotlin';
 type Theme = 'vs-dark' | 'light';
+type LanguageCapability = {
+  id: Language;
+  available: boolean;
+  runner: 'local-development' | 'isolated-worker';
+  message: string;
+};
 type RunResult = {
   stdout: string;
   stderr: string;
@@ -21,6 +27,7 @@ const starterCode: Record<Language, string> = {
   python: `def two_sum(values, target):\n    seen = {}\n    for index, value in enumerate(values):\n        complement = target - value\n        if complement in seen:\n            return [seen[complement], index]\n        seen[value] = index\n    return []\n\nprint(two_sum([2, 7, 11, 15], 9))`,
   cpp: `#include <iostream>\n\nint main() {\n  std::cout << "Hello, CodeForge!" << std::endl;\n  return 0;\n}`,
   java: `class Main {\n  public static void main(String[] args) {\n    System.out.println("Hello, CodeForge!");\n  }\n}`,
+  kotlin: `fun main() {\n  val values = listOf(2, 7, 11, 15)\n  println(values)\n}`,
 };
 
 const languageLabels: Record<Language, string> = {
@@ -29,7 +36,23 @@ const languageLabels: Record<Language, string> = {
   python: 'Python',
   cpp: 'C++',
   java: 'Java',
+  kotlin: 'Kotlin',
 };
+
+const fallbackCapabilities: LanguageCapability[] = [
+  {
+    id: 'javascript',
+    available: true,
+    runner: 'local-development',
+    message: 'Available through the trusted local-development runner.',
+  },
+  ...(['typescript', 'python', 'cpp', 'java', 'kotlin'] as const).map((id) => ({
+    id,
+    available: true,
+    runner: 'isolated-worker' as const,
+    message: `${languageLabels[id]} runs in the isolated Docker runner.`,
+  })),
+];
 
 export default function ProblemPage() {
   const [language, setLanguage] = useState<Language>('javascript');
@@ -41,6 +64,7 @@ export default function ProblemPage() {
   const [message, setMessage] = useState('Ready to run JavaScript locally.');
   const [isRunning, setIsRunning] = useState(false);
   const [draftLoaded, setDraftLoaded] = useState(false);
+  const [capabilities, setCapabilities] = useState(fallbackCapabilities);
 
   useEffect(() => {
     const savedDraft = window.localStorage.getItem(DRAFT_KEY);
@@ -66,6 +90,27 @@ export default function ProblemPage() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+
+    fetch(`${apiUrl}/languages`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Unable to load language capabilities.');
+        return (await response.json()) as LanguageCapability[];
+      })
+      .then((payload) => {
+        if (active) setCapabilities(payload);
+      })
+      .catch(() => {
+        // The local fallback makes the workspace usable while the API starts.
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!draftLoaded) return;
     window.localStorage.setItem(
       DRAFT_KEY,
@@ -78,10 +123,15 @@ export default function ProblemPage() {
     return [result.stdout, result.stderr].filter(Boolean).join('\n');
   }, [result]);
 
+  const activeCapability = useMemo(
+    () => capabilities.find((capability) => capability.id === language),
+    [capabilities, language],
+  );
+
   const runCode = useCallback(async () => {
-    if (language !== 'javascript') {
+    if (!activeCapability?.available) {
       setResult(null);
-      setMessage(`${languageLabels[language]} editing is ready; its isolated runner is coming next.`);
+      setMessage(activeCapability?.message ?? 'This language runner is not available.');
       return;
     }
 
@@ -110,7 +160,7 @@ export default function ProblemPage() {
     } finally {
       setIsRunning(false);
     }
-  }, [code, language, stdin]);
+  }, [activeCapability, code, language, stdin]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -143,8 +193,8 @@ export default function ProblemPage() {
           <button className="icon-button" onClick={() => setTheme(theme === 'vs-dark' ? 'light' : 'vs-dark')} type="button">
             {theme === 'vs-dark' ? 'Light' : 'Dark'}
           </button>
-          <button className="run-button" disabled={isRunning} onClick={() => void runCode()} type="button">
-            <span>{isRunning ? 'Running…' : 'Run'}</span>
+          <button className="run-button" disabled={isRunning || !activeCapability?.available} onClick={() => void runCode()} type="button">
+            <span>{isRunning ? 'Running…' : activeCapability?.available ? 'Run' : 'Runner unavailable'}</span>
             <kbd>⌘↵</kbd>
           </button>
         </div>
@@ -156,7 +206,7 @@ export default function ProblemPage() {
           <h1>Explore with intent.</h1>
           <p>
             This is your local coding scratchpad. Drafts persist in this browser;
-            JavaScript runs through the local development API.
+            Available runners execute through the local development API; other language modes stay safely editor-only until their isolated workers are ready.
           </p>
           <div className="guide-card">
             <h2>How to use it</h2>
@@ -174,7 +224,10 @@ export default function ProblemPage() {
         <section className="editor-column" aria-label="Code editor">
           <div className="editor-toolbar">
             <select aria-label="Programming language" onChange={(event) => selectLanguage(event.target.value as Language)} value={language}>
-              {Object.entries(languageLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              {Object.entries(languageLabels).map(([key, label]) => {
+                const capability = capabilities.find((item) => item.id === key);
+                return <option key={key} value={key}>{label}{capability?.available ? '' : ' — editor only'}</option>;
+              })}
             </select>
             <div className="toolbar-spacer" />
             <button aria-label="Decrease editor font size" className="toolbar-button" onClick={() => setFontSize((size) => Math.max(12, size - 1))} type="button">A−</button>

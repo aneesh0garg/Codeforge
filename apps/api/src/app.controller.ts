@@ -14,6 +14,11 @@ export class AppController {
     };
   }
 
+  @Get('/languages')
+  languages() {
+    return this.appService.languageCapabilities();
+  }
+
   @Post('/run')
   run(@Body() body: unknown) {
     return this.appService.run(body);

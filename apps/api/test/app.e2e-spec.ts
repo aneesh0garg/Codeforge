@@ -27,4 +27,17 @@ describe('AppController (e2e)', () => {
       runner: 'local-development-only',
     });
   });
+
+  it('/languages (GET)', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/languages')
+      .expect(200);
+
+    expect(response.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'javascript', available: true }),
+        expect.objectContaining({ id: 'kotlin', available: true }),
+      ]),
+    );
+  });
 });

@@ -1,33 +1,40 @@
-"use client"
+'use client';
 
-import Editor from "@monaco-editor/react"
-import { useState, useEffect } from "react"
+import Editor from '@monaco-editor/react';
 
-export default function CodeEditor({ onChange }) {
+type CodeEditorProps = {
+  language: string;
+  value: string;
+  theme: 'vs-dark' | 'light';
+  fontSize: number;
+  onChange: (value: string) => void;
+};
 
-  const initialCode = `console.log(2 + 3)`
-
-  const [code, setCode] = useState(initialCode)
-
-  // Send initial code to parent
-  useEffect(() => {
-    onChange(initialCode)
-  }, [])
-
-  function handleChange(value) {
-    setCode(value)
-    onChange(value)
-  }
-
+export default function CodeEditor({
+  language,
+  value,
+  theme,
+  fontSize,
+  onChange,
+}: CodeEditorProps) {
   return (
-    <div style={{ height: "500px" }}>
-      <Editor
-        height="100%"
-        defaultLanguage="javascript"
-        value={code}
-        onChange={(value) => handleChange(value)}
-        theme="vs-dark"
-      />
-    </div>
-  )
+    <Editor
+      height="100%"
+      language={language}
+      value={value}
+      theme={theme}
+      onChange={(nextValue) => onChange(nextValue ?? '')}
+      options={{
+        automaticLayout: true,
+        fontSize,
+        fontFamily: 'var(--font-mono)',
+        minimap: { enabled: false },
+        padding: { top: 18, bottom: 18 },
+        scrollBeyondLastLine: false,
+        smoothScrolling: true,
+        tabSize: 2,
+        wordWrap: 'on',
+      }}
+    />
+  );
 }

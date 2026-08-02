@@ -1,55 +1,213 @@
-"use client"
+'use client';
 
-import { useState } from "react"
-import CodeEditor from "@/components/CodeEditor"
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import CodeEditor from '@/components/CodeEditor';
+
+type Language = 'javascript' | 'typescript' | 'python' | 'cpp' | 'java';
+type Theme = 'vs-dark' | 'light';
+type RunResult = {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  durationMs: number;
+  timedOut: boolean;
+};
+
+const DRAFT_KEY = 'codeforge.workspace.v1';
+const starterCode: Record<Language, string> = {
+  javascript: `// Run this file with Cmd/Ctrl + Enter\n\nconst values = [2, 7, 11, 15];\nconst target = 9;\n\nfunction twoSum(numbers, goal) {\n  const seen = new Map();\n\n  for (let index = 0; index < numbers.length; index += 1) {\n    const complement = goal - numbers[index];\n    if (seen.has(complement)) return [seen.get(complement), index];\n    seen.set(numbers[index], index);\n  }\n\n  return [];\n}\n\nconsole.log(twoSum(values, target));`,
+  typescript: `function greet(name: string): string {\n  return \`Hello, \${name}!\`;\n}\n\nconsole.log(greet('CodeForge'));`,
+  python: `def two_sum(values, target):\n    seen = {}\n    for index, value in enumerate(values):\n        complement = target - value\n        if complement in seen:\n            return [seen[complement], index]\n        seen[value] = index\n    return []\n\nprint(two_sum([2, 7, 11, 15], 9))`,
+  cpp: `#include <iostream>\n\nint main() {\n  std::cout << "Hello, CodeForge!" << std::endl;\n  return 0;\n}`,
+  java: `class Main {\n  public static void main(String[] args) {\n    System.out.println("Hello, CodeForge!");\n  }\n}`,
+};
+
+const languageLabels: Record<Language, string> = {
+  javascript: 'JavaScript',
+  typescript: 'TypeScript',
+  python: 'Python',
+  cpp: 'C++',
+  java: 'Java',
+};
 
 export default function ProblemPage() {
+  const [language, setLanguage] = useState<Language>('javascript');
+  const [code, setCode] = useState(starterCode.javascript);
+  const [stdin, setStdin] = useState('');
+  const [theme, setTheme] = useState<Theme>('vs-dark');
+  const [fontSize, setFontSize] = useState(14);
+  const [result, setResult] = useState<RunResult | null>(null);
+  const [message, setMessage] = useState('Ready to run JavaScript locally.');
+  const [isRunning, setIsRunning] = useState(false);
+  const [draftLoaded, setDraftLoaded] = useState(false);
 
-  const [code, setCode] = useState("")
-  const [output, setOutput] = useState("")
+  useEffect(() => {
+    const savedDraft = window.localStorage.getItem(DRAFT_KEY);
+    if (savedDraft) {
+      try {
+        const draft = JSON.parse(savedDraft) as Partial<{
+          language: Language;
+          code: string;
+          stdin: string;
+          theme: Theme;
+          fontSize: number;
+        }>;
+        if (draft.language && draft.language in starterCode) setLanguage(draft.language);
+        if (typeof draft.code === 'string') setCode(draft.code);
+        if (typeof draft.stdin === 'string') setStdin(draft.stdin);
+        if (draft.theme === 'vs-dark' || draft.theme === 'light') setTheme(draft.theme);
+        if (typeof draft.fontSize === 'number') setFontSize(draft.fontSize);
+      } catch {
+        window.localStorage.removeItem(DRAFT_KEY);
+      }
+    }
+    setDraftLoaded(true);
+  }, []);
 
-async function runCode() {
+  useEffect(() => {
+    if (!draftLoaded) return;
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ language, code, stdin, theme, fontSize }),
+    );
+  }, [code, draftLoaded, fontSize, language, stdin, theme]);
 
-  console.log("Run button clicked")
-  console.log("Code sent:", code)
+  const output = useMemo(() => {
+    if (!result) return '';
+    return [result.stdout, result.stderr].filter(Boolean).join('\n');
+  }, [result]);
 
-  const res = await fetch("http://localhost:3001/run", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      code: code
-    })
-  })
+  const runCode = useCallback(async () => {
+    if (language !== 'javascript') {
+      setResult(null);
+      setMessage(`${languageLabels[language]} editing is ready; its isolated runner is coming next.`);
+      return;
+    }
 
-  const data = await res.json()
+    setIsRunning(true);
+    setMessage('Running locally…');
+    setResult(null);
 
-  console.log(data)
+    try {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+      const response = await fetch(`${apiUrl}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ language, code, stdin }),
+      });
+      const payload = (await response.json()) as RunResult | { message?: string };
 
-  setOutput(data.output || data.error)
-}
+      if (!response.ok) {
+        throw new Error('message' in payload ? payload.message : 'Execution failed.');
+      }
+
+      const execution = payload as RunResult;
+      setResult(execution);
+      setMessage(execution.timedOut ? 'Execution timed out after 3 seconds.' : 'Execution finished.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to reach the execution API.');
+    } finally {
+      setIsRunning(false);
+    }
+  }, [code, language, stdin]);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        void runCode();
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [runCode]);
+
+  const selectLanguage = (nextLanguage: Language) => {
+    setLanguage(nextLanguage);
+    setCode(starterCode[nextLanguage]);
+    setResult(null);
+    setMessage(`${languageLabels[nextLanguage]} starter loaded.`);
+  };
 
   return (
-    <div className="p-6">
+    <main className="workspace-shell">
+      <header className="workspace-header">
+        <Link className="brand" href="/">CodeForge</Link>
+        <div className="workspace-title">
+          <span className="status-dot" />
+          <span>Scratchpad</span>
+          <span className="muted">• local draft</span>
+        </div>
+        <div className="header-actions">
+          <button className="icon-button" onClick={() => setTheme(theme === 'vs-dark' ? 'light' : 'vs-dark')} type="button">
+            {theme === 'vs-dark' ? 'Light' : 'Dark'}
+          </button>
+          <button className="run-button" disabled={isRunning} onClick={() => void runCode()} type="button">
+            <span>{isRunning ? 'Running…' : 'Run'}</span>
+            <kbd>⌘↵</kbd>
+          </button>
+        </div>
+      </header>
 
-      <h1 className="text-2xl font-bold mb-4">
-        Two Sum
-      </h1>
+      <section className="workspace-grid">
+        <aside className="problem-panel">
+          <p className="eyebrow">Workspace guide</p>
+          <h1>Explore with intent.</h1>
+          <p>
+            This is your local coding scratchpad. Drafts persist in this browser;
+            JavaScript runs through the local development API.
+          </p>
+          <div className="guide-card">
+            <h2>How to use it</h2>
+            <ol>
+              <li>Choose a language mode.</li>
+              <li>Write code and optional standard input.</li>
+              <li>Run with the button or ⌘ / Ctrl + Enter.</li>
+            </ol>
+          </div>
+          <div className="security-note">
+            <strong>Local only.</strong> The included JavaScript runner is not a production sandbox.
+          </div>
+        </aside>
 
-      <CodeEditor onChange={setCode} />
+        <section className="editor-column" aria-label="Code editor">
+          <div className="editor-toolbar">
+            <select aria-label="Programming language" onChange={(event) => selectLanguage(event.target.value as Language)} value={language}>
+              {Object.entries(languageLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+            <div className="toolbar-spacer" />
+            <button aria-label="Decrease editor font size" className="toolbar-button" onClick={() => setFontSize((size) => Math.max(12, size - 1))} type="button">A−</button>
+            <span className="font-readout">{fontSize}px</span>
+            <button aria-label="Increase editor font size" className="toolbar-button" onClick={() => setFontSize((size) => Math.min(22, size + 1))} type="button">A+</button>
+            <button className="toolbar-button" onClick={() => { setCode(starterCode[language]); setMessage('Starter code restored.'); }} type="button">Reset</button>
+          </div>
+          <div className="editor-frame">
+            <CodeEditor fontSize={fontSize} language={language} onChange={setCode} theme={theme} value={code} />
+          </div>
+        </section>
 
-      <button
-        onClick={runCode}
-        className="mt-4 bg-blue-600 text-white px-4 py-2 rounded"
-      >
-        Run Code
-      </button>
-
-      <div className="mt-6 p-4 bg-black text-green-400 rounded">
-        {output}
-      </div>
-
-    </div>
-  )
+        <section className="console-column" aria-label="Execution console">
+          <div className="panel-heading">
+            <div><span className="panel-label">Standard input</span><span className="muted">Optional</span></div>
+          </div>
+          <textarea className="stdin-box" onChange={(event) => setStdin(event.target.value)} placeholder="Input passed to process.stdin" value={stdin} />
+          <div className="panel-heading console-heading">
+            <div><span className="panel-label">Console</span><span className="muted">{message}</span></div>
+            <button className="clear-button" onClick={() => { setResult(null); setMessage('Console cleared.'); }} type="button">Clear</button>
+          </div>
+          <div aria-live="polite" className={`console-output ${result?.stderr ? 'has-error' : ''}`}>
+            {isRunning ? <span className="console-pulse">Executing…</span> : output || <span className="console-placeholder">Output will appear here.</span>}
+          </div>
+          {result && (
+            <div className="run-meta">
+              <span>{result.timedOut ? 'Timed out' : 'Complete'}</span>
+              <span>{result.durationMs} ms</span>
+              <span>Exit {result.exitCode ?? '—'}</span>
+            </div>
+          )}
+        </section>
+      </section>
+    </main>
+  );
 }
